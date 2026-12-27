@@ -1,5 +1,5 @@
-# Local PC development override (automatically merged by `docker compose`).
-# Not used when Coolify deploys docker-compose.yml directly.
+# Local development override (automatically merged by `docker compose`)
+# to expose nginx on http://localhost:8080.
 services:
   nginx:
     ports:

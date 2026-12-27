@@ -7,9 +7,14 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-MANIFEST_PATH="${1:-${REPO_ROOT}/../sal-spec/examples/genesis-0-sal.json}"
-KEY_PATH="${2:-${HOME}/.sal/keys/genesis-ed25519.pem}"
+MANIFEST_PATH="${1:-}"
+KEY_PATH="${2:-}"
 BASE_URL="${SAL_BASE_URL:-http://localhost:8080}"
+
+if [[ -z "${MANIFEST_PATH}" || -z "${KEY_PATH}" ]]; then
+  echo "usage: $0 <path/to/manifest.json> <path/to/submitter-ed25519.pem>" >&2
+  exit 2
+fi
 
 if [[ -z "${SAL_BOOTSTRAP_TOKEN:-}" && -f "${REPO_ROOT}/.env" ]]; then
   SAL_BOOTSTRAP_TOKEN="$(grep -E '^SAL_BOOTSTRAP_TOKEN=' "${REPO_ROOT}/.env" | head -n1 | cut -d'=' -f2-)"
@@ -34,7 +39,7 @@ echo ""
 
 echo "==> Canonicalizing and signing ${MANIFEST_PATH}"
 ENVELOPE="$(docker compose -f "${REPO_ROOT}/docker-compose.yml" -f "${REPO_ROOT}/docker-compose.override.yml" \
-  run --rm --no-deps --entrypoint /usr/local/bin/sal-keygen \
+  run --rm --no-deps --user "$(id -u):$(id -g)" --entrypoint /usr/local/bin/sal-keygen \
   -v "$(realpath "${MANIFEST_PATH}"):/tmp/manifest.json:ro" \
   -v "$(realpath "${KEY_PATH}"):/tmp/submitter.pem:ro" \
   sal-log -mode=sign -key=/tmp/submitter.pem -manifest=/tmp/manifest.json)"

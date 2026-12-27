@@ -130,7 +130,7 @@ func (c Config) Validate() error {
 		errs = append(errs, errors.New("SAL_SCHEMA_PATH must not be empty"))
 	}
 	if c.LogOrigin == "" {
-		errs = append(errs, errors.New("SAL_LOG_ORIGIN is required (e.g. sal.arflabs.dev/log/v1)"))
+		errs = append(errs, errors.New("SAL_LOG_ORIGIN is required (e.g. sal.local/log/v1)"))
 	}
 	if c.LogSigningKey == "" {
 		errs = append(errs, errors.New("SAL_LOG_SIGNING_KEY is required (C2SP note private key)"))

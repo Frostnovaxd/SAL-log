@@ -30,8 +30,8 @@ services:
     volumes:
       - sal_log_data:/data/log:ro
       - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
-    # Production (Coolify): expose port 80 internally so Coolify's reverse proxy
-    # handles domain routing and TLS. Local dev port mapping lives in docker-compose.override.yml.
+    # Expose port 80 internally for an upstream reverse proxy;
+    # local host port mapping (8080:80) lives in docker-compose.override.yml.
     expose:
       - "80"
 

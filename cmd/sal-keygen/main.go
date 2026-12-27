@@ -17,7 +17,7 @@ import (
 
 func main() {
 	mode := flag.String("mode", "log", "Operation mode: 'log' (C2SP note keypair), 'submitter' (Ed25519 keypair), or 'sign' (canonicalize & sign manifest envelope)")
-	origin := flag.String("origin", "sal.arflabs.dev/log/v1", "Log origin string (used with -mode=log)")
+	origin := flag.String("origin", "sal.local/log/v1", "Log origin string (used with -mode=log)")
 	outPriv := flag.String("out-priv", "", "Optional path to write submitter private key PEM (used with -mode=submitter)")
 	keyPath := flag.String("key", "", "Path to Ed25519 PKCS#8 PEM private key (used with -mode=sign)")
 	manifestPath := flag.String("manifest", "", "Path to manifest JSON file (used with -mode=sign)")
