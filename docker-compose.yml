@@ -1,0 +1,39 @@
+services:
+  sal-log:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      SAL_LISTEN_ADDR: ":8081"
+      SAL_LOG_DIR: "/data/log"
+      SAL_SCHEMA_PATH: "/app/schemas/manifest-v0.1.schema.json"
+      SAL_LOG_ORIGIN: "${SAL_LOG_ORIGIN}"
+      SAL_LOG_SIGNING_KEY: "${SAL_LOG_SIGNING_KEY}"
+      SAL_CHECKPOINT_INTERVAL: "${SAL_CHECKPOINT_INTERVAL:-5s}"
+      SAL_AUTH_MODE: "${SAL_AUTH_MODE:-bootstrap}"
+      SAL_BOOTSTRAP_TOKEN: "${SAL_BOOTSTRAP_TOKEN:-}"
+      SAL_GITHUB_API_BASE_URL: "${SAL_GITHUB_API_BASE_URL:-https://api.github.com}"
+      SAL_GITHUB_CACHE_TTL: "${SAL_GITHUB_CACHE_TTL:-5m}"
+      SAL_RATE_LIMIT_PER_MIN: "${SAL_RATE_LIMIT_PER_MIN:-10}"
+      SAL_RATE_LIMIT_BURST: "${SAL_RATE_LIMIT_BURST:-10}"
+    volumes:
+      - sal_log_data:/data/log
+    expose:
+      - "8081"
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on:
+      - sal-log
+    volumes:
+      - sal_log_data:/data/log:ro
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    # Production (Coolify): expose port 80 internally so Coolify's reverse proxy
+    # handles domain routing and TLS. Local dev port mapping lives in docker-compose.override.yml.
+    expose:
+      - "80"
+
+volumes:
+  sal_log_data:
