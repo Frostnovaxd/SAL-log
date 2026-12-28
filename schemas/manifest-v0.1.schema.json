@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/Frostnovaxd/SAL-spec/main/schemas/manifest-v0.1.schema.json",
-  "title": "SAL Functional Manifest (v0.1.1)",
-  "description": "Privacy-preserving, strictly descriptive 4-layer Functional Manifest (v0.1.1; non-breaking minor addition of project.canonical_urls for bidirectional source verification) for Software Authenticity Ledger (SAL) SUBMISSION events. Serialized via RFC 8785 (JCS) before hashing and Ed25519 signing.",
+  "title": "SAL Functional Manifest (v0.1.2)",
+  "description": "Privacy-preserving, strictly descriptive 4-layer Functional Manifest (v0.1.2; non-breaking minor additions: project.canonical_urls in v0.1.1 and game_profile.multiplayer_mode 'local_pvp' in v0.1.2) for Software Authenticity Ledger (SAL) SUBMISSION events. Serialized via RFC 8785 (JCS) before hashing and Ed25519 signing.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -20,9 +20,10 @@
       "type": "string",
       "enum": [
         "0.1",
-        "0.1.1"
+        "0.1.1",
+        "0.1.2"
       ],
-      "description": "SAL specification version (v0.1.1 is backwards-compatible with v0.1)."
+      "description": "SAL specification version (v0.1.1 and v0.1.2 are backwards-compatible with v0.1)."
     },
     "event_type": {
       "type": "string",
@@ -456,6 +457,7 @@
           "enum": [
             "singleplayer",
             "local_coop",
+            "local_pvp",
             "online_coop",
             "online_pvp",
             "async_multiplayer",
