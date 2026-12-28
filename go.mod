@@ -1,6 +1,6 @@
 module github.com/Frostnovaxd/SAL-log
 
-go 1.25.14
+go 1.27.5
 
 require (
 	github.com/gowebpki/jcs v1.0.2

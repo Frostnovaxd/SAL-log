@@ -4,14 +4,25 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
+	"runtime/debug"
+	"sync"
 	"time"
 
+	"github.com/Frostnovaxd/SAL-log/internal/alerts"
 	"github.com/Frostnovaxd/SAL-log/internal/auth"
 	"github.com/Frostnovaxd/SAL-log/internal/ledger"
 	"github.com/Frostnovaxd/SAL-log/internal/manifest"
 	"github.com/transparency-dev/tessera"
+)
+
+const (
+	defaultMaxBodyBytes   = 64 << 10 // 64 KiB
+	repeated5xxThreshold  = 3
+	repeated5xxWindow     = 5 * time.Minute
 )
 
 // Appender is the minimal ledger interface required by the HTTP API.
@@ -37,14 +48,18 @@ type SubmitResponse struct {
 type Handler struct {
 	validator    *manifest.Validator
 	appender     Appender
+	notifier     alerts.Notifier
 	maxBodyBytes int64
 	now          func() time.Time
+
+	errMu        sync.Mutex
+	recent5xx    []time.Time
 }
 
 // NewHandler constructs a new API handler.
 func NewHandler(validator *manifest.Validator, appender Appender, maxBodyBytes int64) *Handler {
 	if maxBodyBytes <= 0 {
-		maxBodyBytes = 256 * 1024
+		maxBodyBytes = defaultMaxBodyBytes
 	}
 	return &Handler{
 		validator:    validator,
@@ -54,12 +69,102 @@ func NewHandler(validator *manifest.Validator, appender Appender, maxBodyBytes i
 	}
 }
 
-// Routes returns an http.Handler with Go 1.22+ method/path routing.
+// WithNotifier attaches an optional alert notifier for recovered panics and repeated 5xx errors.
+func (h *Handler) WithNotifier(notifier alerts.Notifier) *Handler {
+	h.notifier = notifier
+	return h
+}
+
+// Routes returns an http.Handler with Go 1.22+ method/path routing wrapped in
+// panic recovery and 5xx error monitoring middleware.
 func (h *Handler) Routes(authenticator auth.Authenticator, limiter *auth.RateLimiter) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", h.handleHealthz)
 	mux.Handle("POST /v1/submit", auth.Middleware(authenticator, limiter, http.HandlerFunc(h.handleSubmit)))
-	return mux
+	return h.recoverAndMonitor(mux)
+}
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status      int
+	wroteHeader bool
+}
+
+func (sr *statusRecorder) WriteHeader(code int) {
+	if !sr.wroteHeader {
+		sr.status = code
+		sr.wroteHeader = true
+	}
+	sr.ResponseWriter.WriteHeader(code)
+}
+
+func (sr *statusRecorder) Write(p []byte) (int, error) {
+	if !sr.wroteHeader {
+		sr.status = http.StatusOK
+		sr.wroteHeader = true
+	}
+	return sr.ResponseWriter.Write(p)
+}
+
+func (h *Handler) recoverAndMonitor(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		defer func() {
+			if p := recover(); p != nil {
+				stack := string(debug.Stack())
+				slog.Error("recovered http panic",
+					"method", r.Method,
+					"path", r.URL.Path,
+					"panic", fmt.Sprint(p),
+					"stack", stack,
+				)
+				if !rec.wroteHeader {
+					writeError(rec, http.StatusInternalServerError, "internal_error", "internal server error")
+				}
+				if h.notifier != nil && h.notifier.Enabled() {
+					h.notifier.NotifyAsync(
+						"http_panic",
+						"[SAL-log] Recovered HTTP panic",
+						fmt.Sprintf("Recovered panic on %s %s:\n%v\n\n%s", r.Method, r.URL.Path, p, stack),
+					)
+				}
+			}
+		}()
+
+		next.ServeHTTP(rec, r)
+
+		if rec.status >= http.StatusInternalServerError {
+			h.record5xx(r.Method, r.URL.Path, rec.status)
+		}
+	})
+}
+
+func (h *Handler) record5xx(method, path string, status int) {
+	if h.notifier == nil || !h.notifier.Enabled() {
+		return
+	}
+	now := h.now()
+	cutoff := now.Add(-repeated5xxWindow)
+
+	h.errMu.Lock()
+	kept := h.recent5xx[:0]
+	for _, ts := range h.recent5xx {
+		if ts.After(cutoff) {
+			kept = append(kept, ts)
+		}
+	}
+	kept = append(kept, now)
+	h.recent5xx = kept
+	count := len(h.recent5xx)
+	h.errMu.Unlock()
+
+	if count >= repeated5xxThreshold {
+		h.notifier.NotifyAsync(
+			"http_5xx",
+			"[SAL-log] Repeated 5xx HTTP errors",
+			fmt.Sprintf("Observed %d 5xx responses within %s (latest: HTTP %d on %s %s).", count, repeated5xxWindow, status, method, path),
+		)
+	}
 }
 
 func (h *Handler) handleHealthz(w http.ResponseWriter, _ *http.Request) {
@@ -69,10 +174,11 @@ func (h *Handler) handleHealthz(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (h *Handler) handleSubmit(w http.ResponseWriter, r *http.Request) {
+	// Wrap body with MaxBytesReader and read sequentially before writing any response headers.
+	r.Body = http.MaxBytesReader(w, r.Body, h.maxBodyBytes)
 	defer r.Body.Close()
 
-	limitedBody := http.MaxBytesReader(w, r.Body, h.maxBodyBytes)
-	rawBody, err := io.ReadAll(limitedBody)
+	rawBody, err := io.ReadAll(r.Body)
 	if err != nil {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {

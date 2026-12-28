@@ -35,6 +35,10 @@ type Config struct {
 	RateLimitPerMin      int
 	RateLimitBurst       int
 	MaxBodyBytes         int64
+	ResendAPIKey         string
+	AlertFrom            string
+	AlertTo              string
+	AlertCooldown        time.Duration
 }
 
 // Load reads configuration from environment variables and validates required fields.
@@ -54,7 +58,11 @@ func Load() (Config, error) {
 		GitHubCacheTTL:       5 * time.Minute,
 		RateLimitPerMin:      10,
 		RateLimitBurst:       10,
-		MaxBodyBytes:         256 * 1024, // 256 KiB
+		MaxBodyBytes:         64 << 10, // 64 KiB
+		ResendAPIKey:         strings.TrimSpace(os.Getenv("RESEND_API_KEY")),
+		AlertFrom:            strings.TrimSpace(os.Getenv("SAL_ALERT_FROM")),
+		AlertTo:              strings.TrimSpace(os.Getenv("SAL_ALERT_TO")),
+		AlertCooldown:        30 * time.Minute,
 	}
 
 	if cfg.AntispamDir == "" {
@@ -109,6 +117,14 @@ func Load() (Config, error) {
 			return Config{}, fmt.Errorf("invalid SAL_MAX_BODY_BYTES %q: %w", v, err)
 		}
 		cfg.MaxBodyBytes = n
+	}
+
+	if v := strings.TrimSpace(os.Getenv("SAL_ALERT_COOLDOWN")); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return Config{}, fmt.Errorf("invalid SAL_ALERT_COOLDOWN %q: %w", v, err)
+		}
+		cfg.AlertCooldown = d
 	}
 
 	if err := cfg.Validate(); err != nil {

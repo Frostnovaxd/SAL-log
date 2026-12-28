@@ -4,6 +4,11 @@ services:
       context: .
       dockerfile: Dockerfile
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     environment:
       SAL_LISTEN_ADDR: ":8081"
       SAL_LOG_DIR: "/data/log"
@@ -17,6 +22,11 @@ services:
       SAL_GITHUB_CACHE_TTL: "${SAL_GITHUB_CACHE_TTL:-5m}"
       SAL_RATE_LIMIT_PER_MIN: "${SAL_RATE_LIMIT_PER_MIN:-10}"
       SAL_RATE_LIMIT_BURST: "${SAL_RATE_LIMIT_BURST:-10}"
+      SAL_MAX_BODY_BYTES: "${SAL_MAX_BODY_BYTES:-65536}"
+      RESEND_API_KEY: "${RESEND_API_KEY:-}"
+      SAL_ALERT_FROM: "${SAL_ALERT_FROM:-}"
+      SAL_ALERT_TO: "${SAL_ALERT_TO:-}"
+      SAL_ALERT_COOLDOWN: "${SAL_ALERT_COOLDOWN:-30m}"
     volumes:
       - sal_log_data:/data/log
     expose:
@@ -27,6 +37,11 @@ services:
       context: ./nginx
       dockerfile: Dockerfile
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     depends_on:
       - sal-log
     volumes:

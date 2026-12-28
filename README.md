@@ -79,7 +79,7 @@ The script checks `GET /healthz`, canonicalizes (RFC 8785) and signs the manifes
 ## Running Unit Tests
 
 ```bash
-docker run --rm -v "$(pwd):/src" -w /src golang:1.25-alpine go test -v ./...
+docker run --rm -v "$(pwd):/src" -w /src golang:1.27-alpine go test -v ./...
 ```
 
 ## Related Repositories
