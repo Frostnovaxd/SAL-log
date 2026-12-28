@@ -24,6 +24,16 @@ func UserIDFromContext(ctx context.Context) (string, bool) {
 	return id, ok && id != ""
 }
 
+// IsJudgeOrBootstrap reports whether the authenticated caller holds a bootstrap
+// or judge identity permitted to submit restricted event types such as VERDICT.
+func IsJudgeOrBootstrap(ctx context.Context) bool {
+	id, ok := UserIDFromContext(ctx)
+	if !ok {
+		return false
+	}
+	return id == "bootstrap:admin" || strings.HasPrefix(id, "judge:")
+}
+
 // Authenticator validates an incoming HTTP request and returns a stable user ID for rate limiting.
 type Authenticator interface {
 	Authenticate(ctx context.Context, r *http.Request) (userID string, err error)

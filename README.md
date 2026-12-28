@@ -11,11 +11,14 @@ Built in Go on top of [`transparency-dev/tessera`](https://github.com/transparen
 
 ## Architecture & Endpoints
 
-- **`POST /v1/submit`** — Validates and appends a signed Functional Manifest:
-  1. Validates `manifest` against [schemas/manifest-v0.1.schema.json](schemas/manifest-v0.1.schema.json) (JSON Schema Draft 2020-12).
-  2. Canonicalizes `manifest` deterministically per **RFC 8785 (JCS)**.
-  3. Verifies the submitter's **Ed25519** signature over the exact canonicalized bytes.
-  4. Sequences the canonical manifest into a Tessera Merkle tree with persistent antispam deduplication (`201 Created` for new entries, `200 OK` if already logged).
+- **`POST /v1/submit`** — Validates and appends signed SAL log events:
+  1. Dispatches JSON Schema (Draft 2020-12) validation by `event_type`:
+     - `SUBMISSION` → [schemas/manifest-v0.1.schema.json](schemas/manifest-v0.1.schema.json)
+     - `METADATA_UPDATE` → `metadata_update_event` in [schemas/events-v0.1.schema.json](schemas/events-v0.1.schema.json)
+     - `VERDICT`, `DISPUTE`, `DISPUTE_RESOLUTION` → [schemas/events-v0.1.schema.json](schemas/events-v0.1.schema.json) (`VERDICT` requires an authorized judge or bootstrap token)
+  2. Canonicalizes the payload deterministically per **RFC 8785 (JCS)**.
+  3. Verifies the submitter's **Ed25519** signature over the exact canonicalized bytes against `signer.public_key`.
+  4. Sequences the canonical event into a Tessera Merkle tree with persistent antispam deduplication (`201 Created` for new entries, `200 OK` if already logged).
 - **`GET /healthz`** — Service health check.
 - **Static C2SP `tlog-tiles` via Nginx**:
   - `GET /checkpoint` — Signed Merkle tree checkpoint (`Cache-Control: no-cache, no-store, must-revalidate`, CORS enabled).

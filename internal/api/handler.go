@@ -31,8 +31,10 @@ type Appender interface {
 }
 
 // SubmitRequest is the JSON envelope accepted by POST /v1/submit.
+// Clients may provide the signed event payload under "manifest" (standard) or "event".
 type SubmitRequest struct {
 	Manifest  json.RawMessage `json:"manifest"`
+	Event     json.RawMessage `json:"event,omitempty"`
 	Signature string          `json:"signature"`
 }
 
@@ -194,8 +196,16 @@ func (h *Handler) handleSubmit(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_json", "request body must be valid JSON")
 		return
 	}
-	if len(req.Manifest) == 0 {
-		writeError(w, http.StatusBadRequest, "missing_manifest", "envelope field 'manifest' is required")
+	if len(req.Manifest) > 0 && len(req.Event) > 0 {
+		writeError(w, http.StatusBadRequest, "ambiguous_payload", "provide either 'manifest' or 'event', not both")
+		return
+	}
+	payload := req.Manifest
+	if len(payload) == 0 {
+		payload = req.Event
+	}
+	if len(payload) == 0 {
+		writeError(w, http.StatusBadRequest, "missing_manifest", "envelope field 'manifest' (or 'event') is required")
 		return
 	}
 	if req.Signature == "" {
@@ -203,21 +213,27 @@ func (h *Handler) handleSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Step 1 & 2: Validate manifest against manifest-v0.1.schema.json and canonicalize via RFC 8785 (JCS).
-	canonicalBytes, pubKeyStr, err := h.validator.ValidateAndCanonicalize(req.Manifest)
+	// Step 1 & 2: Dispatch schema validation by event_type and canonicalize via RFC 8785 (JCS).
+	validated, err := h.validator.ValidateEventAndCanonicalize(payload)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_manifest", err.Error())
 		return
 	}
 
+	// Restrict VERDICT submissions to authorized judge or bootstrap tokens.
+	if validated.EventType == manifest.EventTypeVerdict && !auth.IsJudgeOrBootstrap(r.Context()) {
+		writeError(w, http.StatusForbidden, "forbidden_event_type", "VERDICT events require an authorized judge or bootstrap token")
+		return
+	}
+
 	// Step 3: Verify submitter Ed25519 signature over the exact canonicalized bytes.
-	if err := manifest.VerifySignature(pubKeyStr, canonicalBytes, req.Signature); err != nil {
+	if err := manifest.VerifySignature(validated.SignerPubKey, validated.Canonical, req.Signature); err != nil {
 		writeError(w, http.StatusUnauthorized, "invalid_signature", err.Error())
 		return
 	}
 
 	// Step 4: Append canonicalized bytes to Tessera.
-	res, err := h.appender.Append(r.Context(), canonicalBytes)
+	res, err := h.appender.Append(r.Context(), validated.Canonical)
 	if err != nil {
 		if errors.Is(err, tessera.ErrPushback) {
 			w.Header().Set("Retry-After", "5")

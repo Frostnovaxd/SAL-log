@@ -53,9 +53,14 @@ func main() {
 		Cooldown: cfg.AlertCooldown,
 	})
 
-	validator, err := manifest.NewValidatorFromFile(cfg.SchemaPath)
+	var validator *manifest.Validator
+	if os.Getenv("SAL_SCHEMA_PATH") != "" {
+		validator, err = manifest.NewValidatorFromFile(cfg.SchemaPath)
+	} else {
+		validator, err = manifest.NewEmbeddedValidator()
+	}
 	if err != nil {
-		fatalExit(logger, notifier, "fatal_startup_schema", "failed to load manifest schema", err)
+		fatalExit(logger, notifier, "fatal_startup_schema", "failed to load event schemas", err)
 	}
 
 	var authenticator auth.Authenticator

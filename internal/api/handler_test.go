@@ -284,3 +284,141 @@ func TestPanicRecoveryMiddleware(t *testing.T) {
 		t.Fatalf("expected http_panic alert, got %v", notifier.events)
 	}
 }
+
+type staticUserAuth struct {
+	userID string
+}
+
+func (s staticUserAuth) Authenticate(_ context.Context, _ *http.Request) (string, error) {
+	return s.userID, nil
+}
+
+func signPayloadEnvelope(t *testing.T, priv ed25519.PrivateKey, doc map[string]any) []byte {
+	t.Helper()
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatalf("marshal doc: %v", err)
+	}
+	canonical, err := manifest.Canonicalize(raw)
+	if err != nil {
+		t.Fatalf("Canonicalize: %v", err)
+	}
+	sig := ed25519.Sign(priv, canonical)
+	env, err := json.Marshal(SubmitRequest{
+		Manifest:  json.RawMessage(raw),
+		Signature: base64.StdEncoding.EncodeToString(sig),
+	})
+	if err != nil {
+		t.Fatalf("marshal envelope: %v", err)
+	}
+	return env
+}
+
+func TestMetadataUpdateAndVerdictAuthorization(t *testing.T) {
+	validator, err := manifest.NewEmbeddedValidator()
+	if err != nil {
+		t.Fatalf("NewEmbeddedValidator: %v", err)
+	}
+
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
+	pubStr := "ed25519:" + base64.RawURLEncoding.EncodeToString(pub)
+
+	validUpdate := map[string]any{
+		"spec_version":      "0.1.2",
+		"event_type":        "METADATA_UPDATE",
+		"target_leaf_index": 0,
+		"updated_project": map[string]any{
+			"version":      "0.2.0",
+			"homepage_url": "https://sal.example.org",
+		},
+		"signer": map[string]any{
+			"key_algorithm": "ed25519",
+			"public_key":    pubStr,
+		},
+	}
+
+	// Regular GitHub user can submit METADATA_UPDATE.
+	userRouter := NewHandler(validator, newFakeAppender(), 64<<10).Routes(staticUserAuth{userID: "github:1234"}, auth.NewRateLimiter(100, 100))
+
+	// 1. Valid signed METADATA_UPDATE -> 201 Created
+	env := signPayloadEnvelope(t, priv, validUpdate)
+	rec := httptest.NewRecorder()
+	userRouter.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/submit", bytes.NewReader(env)))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("valid METADATA_UPDATE status = %d, want 201 (body=%s)", rec.Code, rec.Body.String())
+	}
+
+	// 2. Duplicate METADATA_UPDATE -> 200 OK
+	recDup := httptest.NewRecorder()
+	userRouter.ServeHTTP(recDup, httptest.NewRequest(http.MethodPost, "/v1/submit", bytes.NewReader(env)))
+	if recDup.Code != http.StatusOK {
+		t.Fatalf("duplicate METADATA_UPDATE status = %d, want 200", recDup.Code)
+	}
+
+	// 3. Invalid signature on METADATA_UPDATE -> 401 Unauthorized
+	_, wrongPriv, _ := ed25519.GenerateKey(rand.Reader)
+	badSigEnv := signPayloadEnvelope(t, wrongPriv, validUpdate)
+	recBadSig := httptest.NewRecorder()
+	userRouter.ServeHTTP(recBadSig, httptest.NewRequest(http.MethodPost, "/v1/submit", bytes.NewReader(badSigEnv)))
+	if recBadSig.Code != http.StatusUnauthorized {
+		t.Fatalf("bad signature METADATA_UPDATE status = %d, want 401", recBadSig.Code)
+	}
+
+	// 4. Forbidden fields (claims / artifact_proof) in METADATA_UPDATE -> 400 Bad Request
+	for _, field := range []string{"claims", "artifact_proof"} {
+		badDoc := map[string]any{
+			"spec_version":      "0.1.2",
+			"event_type":        "METADATA_UPDATE",
+			"target_leaf_index": 0,
+			"updated_project":   map[string]any{"version": "0.2.1"},
+			field:               map[string]any{"tampered": true},
+			"signer": map[string]any{
+				"key_algorithm": "ed25519",
+				"public_key":    pubStr,
+			},
+		}
+		badEnv := signPayloadEnvelope(t, priv, badDoc)
+		recBad := httptest.NewRecorder()
+		userRouter.ServeHTTP(recBad, httptest.NewRequest(http.MethodPost, "/v1/submit", bytes.NewReader(badEnv)))
+		if recBad.Code != http.StatusBadRequest {
+			t.Fatalf("METADATA_UPDATE with forbidden %q status = %d, want 400 (body=%s)", field, recBad.Code, recBad.Body.String())
+		}
+	}
+
+	// 5. VERDICT event rejected for regular GitHub user (403 Forbidden), accepted for bootstrap:admin (201 Created).
+	verdictDoc := map[string]any{
+		"spec_version":          "0.1",
+		"event_type":            "VERDICT",
+		"submission_leaf_index": 0,
+		"classification":        "ROOT",
+		"parent_leaf_index":     nil,
+		"confidence":            0.98,
+		"rubric_version":        "rubric-v0.1",
+		"embedding_model":       "BAAI/bge-m3",
+		"judge_model":           "gemini-2.5-pro",
+		"matched_candidates":    []any{},
+		"rationale":             "No prior submissions exist before leaf index 0; classified as ROOT.",
+		"signer": map[string]any{
+			"key_algorithm": "ed25519",
+			"public_key":    pubStr,
+			"signature":     base64.StdEncoding.EncodeToString(make([]byte, ed25519.SignatureSize)),
+		},
+	}
+	verdictEnv := signPayloadEnvelope(t, priv, verdictDoc)
+
+	recForbidden := httptest.NewRecorder()
+	userRouter.ServeHTTP(recForbidden, httptest.NewRequest(http.MethodPost, "/v1/submit", bytes.NewReader(verdictEnv)))
+	if recForbidden.Code != http.StatusForbidden {
+		t.Fatalf("VERDICT as github user status = %d, want 403 (body=%s)", recForbidden.Code, recForbidden.Body.String())
+	}
+
+	adminRouter := NewHandler(validator, newFakeAppender(), 64<<10).Routes(staticUserAuth{userID: "bootstrap:admin"}, auth.NewRateLimiter(100, 100))
+	recAllowed := httptest.NewRecorder()
+	adminRouter.ServeHTTP(recAllowed, httptest.NewRequest(http.MethodPost, "/v1/submit", bytes.NewReader(verdictEnv)))
+	if recAllowed.Code != http.StatusCreated {
+		t.Fatalf("VERDICT as bootstrap:admin status = %d, want 201 (body=%s)", recAllowed.Code, recAllowed.Body.String())
+	}
+}

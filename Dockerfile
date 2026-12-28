@@ -28,6 +28,7 @@ WORKDIR /app
 COPY --from=builder /out/sal-log /usr/local/bin/sal-log
 COPY --from=builder /out/sal-keygen /usr/local/bin/sal-keygen
 COPY --chown=sal:sal schemas/manifest-v0.1.schema.json /app/schemas/manifest-v0.1.schema.json
+COPY --chown=sal:sal schemas/events-v0.1.schema.json /app/schemas/events-v0.1.schema.json
 
 USER sal:sal
 
