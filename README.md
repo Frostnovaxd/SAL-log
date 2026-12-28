@@ -136,4 +136,4 @@ docker run --rm -v "$(pwd):/src" -w /src golang:1.27-alpine go test -v ./...
 
 ## License
 
-Licensed under the **GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`)**. See [LICENSE](LICENSE).
+All public SAL repositories (`SAL-spec`, `SAL-log`, `SAL-indexer`, `SAL-cli`, `SAL-mcp`, `SAL-web`) are licensed under the **Apache License, Version 2.0 (`Apache-2.0`)**. See [LICENSE](LICENSE).

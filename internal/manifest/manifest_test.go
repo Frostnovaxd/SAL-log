@@ -20,7 +20,7 @@ func sampleManifest(pubKey string) map[string]any {
 			"version":        "0.1.0",
 			"homepage_url":   "https://github.com/Frostnovaxd/SAL-spec",
 			"repository_url": "https://github.com/Frostnovaxd/SAL-spec",
-			"license":        "AGPL-3.0-or-later",
+			"license":        "Apache-2.0",
 		},
 		"signer": map[string]any{
 			"key_algorithm": "ed25519",
@@ -194,7 +194,7 @@ func sampleMetadataUpdate(pubKey string) map[string]any {
 			"homepage_url":   "https://sal.example.org",
 			"repository_url": "https://github.com/Frostnovaxd/SAL-spec",
 			"canonical_urls": []string{"https://sal.example.org", "https://github.com/Frostnovaxd/SAL-spec"},
-			"license":        "AGPL-3.0-or-later",
+			"license":        "Apache-2.0",
 		},
 		"updated_identity_proofs": []map[string]any{
 			{
