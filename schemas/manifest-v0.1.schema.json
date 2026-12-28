@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/Frostnovaxd/SAL-spec/main/schemas/manifest-v0.1.schema.json",
-  "title": "SAL Functional Manifest (v0.1)",
-  "description": "Privacy-preserving, strictly descriptive 4-layer Functional Manifest for Software Authenticity Ledger (SAL) SUBMISSION events. Serialized via RFC 8785 (JCS) before hashing and Ed25519 signing.",
+  "title": "SAL Functional Manifest (v0.1.1)",
+  "description": "Privacy-preserving, strictly descriptive 4-layer Functional Manifest (v0.1.1; non-breaking minor addition of project.canonical_urls for bidirectional source verification) for Software Authenticity Ledger (SAL) SUBMISSION events. Serialized via RFC 8785 (JCS) before hashing and Ed25519 signing.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -18,8 +18,11 @@
   "properties": {
     "spec_version": {
       "type": "string",
-      "const": "0.1",
-      "description": "SAL specification version."
+      "enum": [
+        "0.1",
+        "0.1.1"
+      ],
+      "description": "SAL specification version (v0.1.1 is backwards-compatible with v0.1)."
     },
     "event_type": {
       "type": "string",
@@ -47,6 +50,11 @@
           "maxLength": 64,
           "description": "Release or milestone version string (e.g., SemVer or tag)."
         },
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "description": "Optional legacy primary project URL (retained for backwards compatibility alongside homepage_url and canonical_urls)."
+        },
         "homepage_url": {
           "type": "string",
           "format": "uri",
@@ -56,6 +64,17 @@
           "type": "string",
           "format": "uri",
           "description": "Public source repository URL, if applicable. Omit for private repositories."
+        },
+        "canonical_urls": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "format": "uri"
+          },
+          "description": "Official public URLs for the software (e.g., website, GitHub repository, Steam page, itch.io page) used for bidirectional source verification (v0.1.1)."
         },
         "license": {
           "type": "string",
