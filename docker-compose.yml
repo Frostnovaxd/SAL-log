@@ -13,7 +13,7 @@ services:
       SAL_LISTEN_ADDR: ":8081"
       SAL_LOG_DIR: "/data/log"
       SAL_SCHEMA_PATH: "/app/schemas/manifest-v0.1.schema.json"
-      SAL_LOG_ORIGIN: "${SAL_LOG_ORIGIN}"
+      SAL_LOG_ORIGIN: "${SAL_LOG_ORIGIN:-arflabs.dev/sal/v1}"
       SAL_LOG_SIGNING_KEY: "${SAL_LOG_SIGNING_KEY}"
       SAL_CHECKPOINT_INTERVAL: "${SAL_CHECKPOINT_INTERVAL:-5s}"
       SAL_AUTH_MODE: "${SAL_AUTH_MODE:-bootstrap}"

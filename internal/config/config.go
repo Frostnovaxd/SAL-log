@@ -48,7 +48,7 @@ func Load() (Config, error) {
 		LogDir:               envOrDefault("SAL_LOG_DIR", "/data/log"),
 		AntispamDir:          strings.TrimSpace(os.Getenv("SAL_ANTISPAM_DIR")),
 		SchemaPath:           envOrDefault("SAL_SCHEMA_PATH", "schemas/manifest-v0.1.schema.json"),
-		LogOrigin:            strings.TrimSpace(os.Getenv("SAL_LOG_ORIGIN")),
+		LogOrigin:            envOrDefault("SAL_LOG_ORIGIN", "arflabs.dev/sal/v1"),
 		LogSigningKey:        strings.TrimSpace(os.Getenv("SAL_LOG_SIGNING_KEY")),
 		CheckpointInterval:   5 * time.Second,
 		AntispamInMemEntries: 256000,
@@ -146,7 +146,7 @@ func (c Config) Validate() error {
 		errs = append(errs, errors.New("SAL_SCHEMA_PATH must not be empty"))
 	}
 	if c.LogOrigin == "" {
-		errs = append(errs, errors.New("SAL_LOG_ORIGIN is required (e.g. sal.local/log/v1)"))
+		errs = append(errs, errors.New("SAL_LOG_ORIGIN is required (e.g. arflabs.dev/sal/v1)"))
 	}
 	if c.LogSigningKey == "" {
 		errs = append(errs, errors.New("SAL_LOG_SIGNING_KEY is required (C2SP note private key)"))

@@ -2,10 +2,22 @@
 
 `SAL-log` is the open-source, append-only transparency log server powering **[SAL (Software Authenticity Ledger)](https://github.com/Frostnovaxd/SAL-spec)**.
 
-Built in Go on top of [`transparency-dev/tessera`](https://github.com/transparency-dev/tessera) (C2SP `tlog-tiles` POSIX storage + persistent Badger antispam deduplication) behind an Nginx static tile sidecar, `SAL-log` validates, verifies, and cryptographically sequences signed Functional Manifests.
+Built in Go on top of [`transparency-dev/tessera`](https://github.com/transparency-dev/tessera) (C2SP `tlog-tiles` POSIX storage + persistent Badger antispam deduplication) behind an Nginx static tile sidecar, `SAL-log` validates, verifies, and cryptographically sequences signed SAL events.
+
+- **Canonical Public Log Endpoint:** `https://sal-log.arflabs.dev` (`https://sal.arflabs.dev` is reserved for the web portal)
+- **Default Logical Origin:** `arflabs.dev/sal/v1`
 
 > **Do you need to run this?**
-> **No.** Creators, developers, and AI agents are **not** expected to self-host or replicate the SAL ledger. In normal use, you interact with the canonical public SAL log (or independently mirror and verify its static `/checkpoint` and `/tile/*` files). This repository is open-source for full public auditability, contributions, and **local development/testing**.
+> **No.** Creators, developers, and AI agents are **not** expected to self-host or replicate the SAL ledger. In normal use, you submit to and verify against `https://sal-log.arflabs.dev` (or independently mirror and verify its static `/checkpoint` and `/tile/*` files). This repository is open-source for full public auditability, contributions, and **local development/testing**.
+
+---
+
+## Logical Origin vs. Serving Hostname
+
+The C2SP checkpoint `origin` (`SAL_LOG_ORIGIN`, default `arflabs.dev/sal/v1`) is a **permanent, schema-less logical shard identifier**—not a URL. It is intentionally decoupled from the HTTP serving hostname (`https://sal-log.arflabs.dev`) so the log can migrate domains or rotate to a new shard (`v2`) in the future without invalidating existing Merkle inclusion or consistency proofs.
+
+- Never embed serving hostnames inside signed `SUBMISSION` or `VERDICT` leaf payloads.
+- `SAL_LOG_ORIGIN` must match the origin encoded inside `SAL_LOG_SIGNING_KEY`; startup fails fast on mismatch.
 
 ---
 
@@ -24,7 +36,7 @@ Built in Go on top of [`transparency-dev/tessera`](https://github.com/transparen
   - `GET /checkpoint` — Signed Merkle tree checkpoint (`Cache-Control: no-cache, no-store, must-revalidate`, CORS enabled).
   - `GET /tile/*` — Immutable Merkle hash tiles and entry bundles (`Cache-Control: public, max-age=31536000, immutable`, CORS enabled).
 - **Admission Control & Rate Limiting**:
-  - `bootstrap` mode: static `Authorization: Bearer <SAL_BOOTSTRAP_TOKEN>` for local testing.
+  - `bootstrap` mode: static `Authorization: Bearer <SAL_BOOTSTRAP_TOKEN>` for local testing and authorized operators.
   - `github_oauth` mode: validates GitHub OAuth access tokens via `GET /user` with in-memory caching.
   - Per-user token-bucket rate limiting (`SAL_RATE_LIMIT_PER_MIN`).
 
@@ -40,13 +52,13 @@ docker compose build
 
 ### 2. Generate local test keys and configure `.env`
 
-Copy `.env.example` to `.env` and generate a local C2SP note signing keypair:
+Copy `.env.example` to `.env` and generate a C2SP note signing keypair for your chosen logical origin (e.g., `arflabs.dev/sal/v1` or a local test origin such as `example.local/sal/v1`):
 
 ```bash
 cp .env.example .env
 
 docker compose run --rm --no-deps --entrypoint /usr/local/bin/sal-keygen \
-  sal-log -mode=log -origin=sal.local/log/v1
+  sal-log -mode=log -origin=arflabs.dev/sal/v1
 ```
 
 Paste the generated `SAL_LOG_ORIGIN` and `SAL_LOG_SIGNING_KEY` into `.env`, and set `SAL_BOOTSTRAP_TOKEN` to a random value (e.g., `openssl rand -hex 32`).
@@ -75,7 +87,40 @@ Submit any valid `manifest-v0.1` JSON file signed with its matching Ed25519 PKCS
 ./scripts/submit-genesis.sh <path/to/manifest.json> <path/to/submitter-ed25519.pem>
 ```
 
-The script checks `GET /healthz`, canonicalizes (RFC 8785) and signs the manifest via `sal-keygen -mode=sign`, posts the envelope to `http://localhost:8080/v1/submit`, waits for the checkpoint interval, and verifies `TreeSize >= 1` at `http://localhost:8080/checkpoint`.
+To target a remote instance instead of `http://localhost:8080`, override `SAL_BASE_URL` (e.g., `SAL_BASE_URL=https://sal-log.arflabs.dev`).
+
+---
+
+## Operator Notes: Key Backups & Clean Resets
+
+### Backing Up the Checkpoint Signing Key
+
+- Store `SAL_LOG_SIGNING_KEY` (the Ed25519 C2SP note private key) and its matching public verifier key in an external secret manager, KMS, or encrypted offline backup—**never** rely on Docker volumes or container filesystems to hold the only copy.
+- Losing `SAL_LOG_SIGNING_KEY` makes it impossible to publish new checkpoints under the same `SAL_LOG_ORIGIN`, requiring a new shard origin (e.g., `v2`).
+
+### Resetting a Staging / Pre-Launch Tree
+
+> **Warning:** Never reset a production transparency log after publishing checkpoints to external verifiers or witnesses—doing so breaks append-only consistency proofs.
+
+To cleanly reset a staging or pre-launch log:
+
+1. Stop the stack and remove the POSIX tlog storage volume (or wipe `SAL_LOG_DIR` and `SAL_ANTISPAM_DIR` on disk):
+   ```bash
+   docker compose down -v
+   ```
+2. Restart the stack:
+   ```bash
+   docker compose up -d
+   ```
+3. Wait one checkpoint interval (default `5s`) and verify `GET /checkpoint` returns tree size `0` with your configured `SAL_LOG_ORIGIN` on line 1:
+   ```bash
+   curl -fsS http://localhost:8080/checkpoint
+   ```
+   Expected first two lines:
+   ```text
+   arflabs.dev/sal/v1
+   0
+   ```
 
 ---
 
