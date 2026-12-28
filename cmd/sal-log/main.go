@@ -15,6 +15,7 @@ import (
 	"github.com/Frostnovaxd/SAL-log/internal/api"
 	"github.com/Frostnovaxd/SAL-log/internal/auth"
 	"github.com/Frostnovaxd/SAL-log/internal/config"
+	"github.com/Frostnovaxd/SAL-log/internal/dedup"
 	"github.com/Frostnovaxd/SAL-log/internal/ledger"
 	"github.com/Frostnovaxd/SAL-log/internal/manifest"
 )
@@ -93,7 +94,24 @@ func main() {
 		fatalExit(logger, notifier, "fatal_startup_ledger", "failed to initialize tessera ledger", err)
 	}
 
-	handler := api.NewHandler(validator, tesseraLedger, cfg.MaxBodyBytes).WithNotifier(notifier)
+	dedupStore, err := dedup.Open(cfg.DedupPath)
+	if err != nil {
+		fatalExit(logger, notifier, "fatal_startup_dedup", "failed to open dedup index", err)
+	}
+	backfilled, err := dedupStore.BackfillFromLog(rootCtx, tesseraLedger.LogReader())
+	if err != nil {
+		fatalExit(logger, notifier, "fatal_startup_dedup_backfill", "failed to backfill dedup index from log tiles", err)
+	}
+	if backfilled > 0 {
+		logger.Info("backfilled dedup index from existing log tiles",
+			"backfilled_leaves", backfilled,
+			"total_indexed_leaves", dedupStore.IndexedCount(),
+		)
+	}
+
+	handler := api.NewHandler(validator, tesseraLedger, cfg.MaxBodyBytes).
+		WithNotifier(notifier).
+		WithDedupStore(dedupStore)
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,
 		Handler:           handler.Routes(authenticator, limiter),
@@ -140,6 +158,9 @@ func main() {
 
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		logger.Error("http server shutdown error", "err", err)
+	}
+	if err := dedupStore.Close(); err != nil {
+		logger.Error("dedup index close error", "err", err)
 	}
 	if err := tesseraLedger.Shutdown(shutdownCtx); err != nil {
 		fatalExit(logger, notifier, "fatal_shutdown_ledger", "tessera ledger shutdown error", err)

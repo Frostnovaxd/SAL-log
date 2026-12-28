@@ -14,6 +14,7 @@ import (
 
 	"github.com/Frostnovaxd/SAL-log/internal/alerts"
 	"github.com/Frostnovaxd/SAL-log/internal/auth"
+	"github.com/Frostnovaxd/SAL-log/internal/dedup"
 	"github.com/Frostnovaxd/SAL-log/internal/ledger"
 	"github.com/Frostnovaxd/SAL-log/internal/manifest"
 	"github.com/transparency-dev/tessera"
@@ -50,6 +51,7 @@ type SubmitResponse struct {
 type Handler struct {
 	validator    *manifest.Validator
 	appender     Appender
+	dedup        *dedup.Store
 	notifier     alerts.Notifier
 	maxBodyBytes int64
 	now          func() time.Time
@@ -74,6 +76,12 @@ func NewHandler(validator *manifest.Validator, appender Appender, maxBodyBytes i
 // WithNotifier attaches an optional alert notifier for recovered panics and repeated 5xx errors.
 func (h *Handler) WithNotifier(notifier alerts.Notifier) *Handler {
 	h.notifier = notifier
+	return h
+}
+
+// WithDedupStore attaches the persistent three-layer deduplication index.
+func (h *Handler) WithDedupStore(store *dedup.Store) *Handler {
+	h.dedup = store
 	return h
 }
 
@@ -232,27 +240,76 @@ func (h *Handler) handleSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Step 4: Append canonicalized bytes to Tessera.
-	res, err := h.appender.Append(r.Context(), validated.Canonical)
-	if err != nil {
-		if errors.Is(err, tessera.ErrPushback) {
-			w.Header().Set("Retry-After", "5")
-			writeError(w, http.StatusServiceUnavailable, "log_busy", "log is experiencing pushback; retry shortly")
+	// Step 4: Enforce 3-layer deduplication and append canonicalized bytes to Tessera.
+	receivedAt := h.now().Format(time.RFC3339)
+
+	var (
+		leafIndex    uint64
+		deduplicated bool
+	)
+
+	if h.dedup != nil {
+		idx, origTS, isDup, dedupErr := h.dedup.CheckAndAppend(
+			dedup.EntryInput{
+				EventType:      validated.EventType,
+				CanonicalBytes: validated.Canonical,
+				SignerPubKey:   validated.SignerPubKey,
+				Signature:      req.Signature,
+			},
+			receivedAt,
+			func() (uint64, bool, error) {
+				res, appendErr := h.appender.Append(r.Context(), validated.Canonical)
+				if appendErr != nil {
+					return 0, false, appendErr
+				}
+				return res.LeafIndex, res.Deduplicated, nil
+			},
+		)
+		if dedupErr != nil {
+			var conflictErr *dedup.ConflictError
+			if errors.As(dedupErr, &conflictErr) {
+				writeJSON(w, http.StatusConflict, map[string]any{
+					"error":               string(conflictErr.Kind),
+					"message":             conflictErr.Error(),
+					"existing_leaf_index": conflictErr.ExistingLeafIndex,
+				})
+				return
+			}
+			if errors.Is(dedupErr, tessera.ErrPushback) {
+				w.Header().Set("Retry-After", "5")
+				writeError(w, http.StatusServiceUnavailable, "log_busy", "log is experiencing pushback; retry shortly")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "append_failed", "failed to sequence entry in transparency log")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "append_failed", "failed to sequence entry in transparency log")
-		return
+		leafIndex = idx
+		receivedAt = origTS
+		deduplicated = isDup
+	} else {
+		res, appendErr := h.appender.Append(r.Context(), validated.Canonical)
+		if appendErr != nil {
+			if errors.Is(appendErr, tessera.ErrPushback) {
+				w.Header().Set("Retry-After", "5")
+				writeError(w, http.StatusServiceUnavailable, "log_busy", "log is experiencing pushback; retry shortly")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "append_failed", "failed to sequence entry in transparency log")
+			return
+		}
+		leafIndex = res.LeafIndex
+		deduplicated = res.Deduplicated
 	}
 
 	status := http.StatusCreated
-	if res.Deduplicated {
+	if deduplicated {
 		status = http.StatusOK
 	}
 	writeJSON(w, status, SubmitResponse{
-		LeafIndex:     res.LeafIndex,
-		ReceivedAtUTC: h.now().Format(time.RFC3339),
+		LeafIndex:     leafIndex,
+		ReceivedAtUTC: receivedAt,
 		CheckpointURL: "/checkpoint",
-		Deduplicated:  res.Deduplicated,
+		Deduplicated:  deduplicated,
 	})
 }
 

@@ -32,6 +32,7 @@ type Options struct {
 // TesseraLedger wraps a Tessera v1 POSIX transparency log appender with persistent antispam.
 type TesseraLedger struct {
 	appender *tessera.Appender
+	reader   tessera.LogReader
 	shutdown func(ctx context.Context) error
 	origin   string
 }
@@ -78,16 +79,22 @@ func NewTesseraLedger(ctx context.Context, opts Options) (*TesseraLedger, error)
 		WithCheckpointInterval(opts.CheckpointInterval).
 		WithAntispam(opts.AntispamInMemEntries, asStorage)
 
-	appender, shutdown, _, err := tessera.NewAppender(ctx, driver, appendOpts)
+	appender, shutdown, reader, err := tessera.NewAppender(ctx, driver, appendOpts)
 	if err != nil {
 		return nil, fmt.Errorf("init tessera appender: %w", err)
 	}
 
 	return &TesseraLedger{
 		appender: appender,
+		reader:   reader,
 		shutdown: shutdown,
 		origin:   signer.Name(),
 	}, nil
+}
+
+// LogReader returns Tessera's read-only LogReader for startup backfill and inspection.
+func (l *TesseraLedger) LogReader() tessera.LogReader {
+	return l.reader
 }
 
 // Origin returns the C2SP note origin string for this log.

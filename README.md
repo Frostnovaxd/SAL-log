@@ -42,6 +42,31 @@ The C2SP checkpoint `origin` (`SAL_LOG_ORIGIN`, default `arflabs.dev/sal/v1`) is
 
 ---
 
+## Deduplication & Idempotency (`POST /v1/submit`)
+
+After authentication, rate limiting, JSON Schema validation, and Ed25519 signature verification, `SAL-log` enforces three ordered deduplication checks backed by a persistent index inside `SAL_LOG_DIR` (automatically backfilled from existing local `tlog-tiles` on startup if missing or behind `tree_size`):
+
+1. **Layer 1 — Exact Payload Idempotency (All Event Types):**
+   - Computes a deterministic SHA-256 over the RFC 8785 canonical event bytes, normalized signer public key, and signature (excluding server-generated fields such as `received_at_utc`).
+   - Duplicate retries return **`200 OK`** with the original `leaf_index`, original `received_at_utc`, `checkpoint_url`, and `"deduplicated": true` without appending a new leaf.
+2. **Layer 2 — Global `artifact_proof` Uniqueness (`SUBMISSION` Only):**
+   - Normalizes `technical.artifact_proof` (`<type>:<lowercased_trimmed_hash>`).
+   - If another `SUBMISSION` already logged the same normalized `artifact_proof`, returns **`409 Conflict`**:
+     ```json
+     {
+       "error": "duplicate_artifact_proof",
+       "message": "A submission with this artifact_proof is already catalogued. Use `sal update <leaf_index>` to update mutable metadata.",
+       "existing_leaf_index": 4
+     }
+     ```
+3. **Layer 3 — Per-Signer `repository_url` Uniqueness (`SUBMISSION` Only):**
+   - When `project.repository_url` is set, normalizes it by lowercasing scheme/host/path, collapsing `http://` → `https://`, dropping query strings and fragments, and stripping trailing slashes and trailing `.git` (e.g., `https://GitHub.com/Org/Repo.git/` → `https://github.com/org/repo`).
+   - Enforces uniqueness per `(signer_public_key, normalized_repository_url)` so a signer cannot accidentally submit duplicate project entries, while preventing unrelated keys from squatting a repository URL.
+   - Conflicts return **`409 Conflict`** with `"error": "duplicate_project"` and `"existing_leaf_index"`.
+   - `METADATA_UPDATE` and `VERDICT` events bypass Layers 2 and 3 (only Layer 1 applies).
+
+---
+
 ## Local Development & Testing
 
 ### 1. Build the Docker images

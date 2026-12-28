@@ -23,6 +23,7 @@ type Config struct {
 	ListenAddr           string
 	LogDir               string
 	AntispamDir          string
+	DedupPath            string
 	SchemaPath           string
 	LogOrigin            string
 	LogSigningKey        string
@@ -47,6 +48,7 @@ func Load() (Config, error) {
 		ListenAddr:           envOrDefault("SAL_LISTEN_ADDR", ":8081"),
 		LogDir:               envOrDefault("SAL_LOG_DIR", "/data/log"),
 		AntispamDir:          strings.TrimSpace(os.Getenv("SAL_ANTISPAM_DIR")),
+		DedupPath:            strings.TrimSpace(os.Getenv("SAL_DEDUP_PATH")),
 		SchemaPath:           envOrDefault("SAL_SCHEMA_PATH", "schemas/manifest-v0.1.schema.json"),
 		LogOrigin:            envOrDefault("SAL_LOG_ORIGIN", "arflabs.dev/sal/v1"),
 		LogSigningKey:        strings.TrimSpace(os.Getenv("SAL_LOG_SIGNING_KEY")),
@@ -67,6 +69,9 @@ func Load() (Config, error) {
 
 	if cfg.AntispamDir == "" {
 		cfg.AntispamDir = filepath.Join(cfg.LogDir, ".antispam")
+	}
+	if cfg.DedupPath == "" {
+		cfg.DedupPath = filepath.Join(cfg.LogDir, ".dedup", "index.jsonl")
 	}
 
 	if v := strings.TrimSpace(os.Getenv("SAL_CHECKPOINT_INTERVAL")); v != "" {
